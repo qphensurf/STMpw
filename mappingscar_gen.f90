@@ -20,7 +20,10 @@
       integer, allocatable :: rangex(:), rangey(:), rangez(:) 
       integer, pointer :: onpl(:,:)
 
-      character( len = 150) :: line, name
+      character( len = 300) :: line, line2, name
+
+      double precision :: tmpv(6)
+      integer :: ip, ip2, ios2
 
       real, parameter :: tpi = 6.28318530717958647693d0
       real, parameter :: c = 0.26246582250210965422d0
@@ -43,12 +46,18 @@
 
       open(29, file=NameOUTCAR)
 
+      nkpts = 0
+      nbands = 0
+      ngx = 0
+      ngy = 0
+      ngz = 0
+
       do
        read(29,'(A)', iostat = status) line
 
        if ( status .lt. 0 ) exit
-       
-       if ( line(64:68) .eq. 'gamma' ) then
+
+       if ( index(line,'gamma') .gt. 0 .and. index(line,'only') .gt. 0 ) then
         write(*,'(A)') "This program is not valid for the gamma version &
                         of VASP."
         write(*,'(A)') "Please rerun with the std version."
@@ -56,49 +65,75 @@
         return
        endif 
 
-       if ( line(4:11) .eq. 'k-points' ) then
-        read(line(30:36),'(I7)') nkpts
-        read(line(102:108),'(I7)') nbands
-        allocate(kpt(nkpts,3))
-        write(*,'(A,I8)') " NBANDS =", nbands
-        write(*,'(A,I8)') " NKPTS =", nkpts
-       endif 
-
-       if ( line(4:23) .eq. 'dimension x,y,z NGX '.AND. .not.lngx ) then
-        lngx = .true.
-        read(line(26:30),'(I6)') ngx  
-        read(line(37:41),'(I6)') ngy  
-        read(line(48:52),'(I6)') ngz  
-        allocate(rangex(ngx))
-        allocate(rangey(ngy))
-        allocate(rangez(ngz))
-        write(*,'(A,3I6)') " NGX,Y,Z =", ngx, ngy, ngz
-       endif 
-
-       if ( line(4:8) .eq. 'ENCUT' ) then
-        read(line(12:18),*) enmax
-        write(*,'(A,F7.1)') " ENCUT =", enmax
-        if((enmax-enmaxw).gt.0.01) then
-         write(*,'(A)') &
-          "Cutoff from WAVECAR do not match cutoff from OUTCAR"
-          oerror = 7
-        elseif(enmax.ne.enmaxw) then
-         write(*,'(A)') &
-          "Cutoff from WAVECAR do not match cutoff from OUTCAR"
-         write(*,'(A,F11.5)') &
-          " We will use the value from WAVECAR = ", enmaxw
-          enmax = enmaxw
+!     NKPTS / NBANDS : parse after the '=' sign (robust to VASP 5/6 layout)
+       if ( index(line,'NKPTS') .gt. 0 .and. index(line,'NBANDS') .gt. 0 ) then
+        ip = index(line,'NKPTS')
+        ip2 = index(line(ip:),'=')
+        if (ip2 .gt. 0) read(line(ip+ip2:),*,iostat=ios2) nkpts
+        ip = index(line,'NBANDS')
+        ip2 = index(line(ip:),'=')
+        if (ip2 .gt. 0) read(line(ip+ip2:),*,iostat=ios2) nbands
+        if (ios2 .eq. 0 .and. nkpts .gt. 0) then
+         if (allocated(kpt)) deallocate(kpt)
+         allocate(kpt(nkpts,3))
+         write(*,'(A,I8)') " NBANDS =", nbands
+         write(*,'(A,I8)') " NKPTS =", nkpts
         endif
        endif 
 
-       if ( line(4:8) .eq. 'ISPIN' ) then
-        read(line(12:18),'(I7)') nspin
-        write(*,'(A,I2)') " NSPIN =", nspin
+!     NGX, NGY, NGZ : parse after each '='
+       if ( index(line,'NGX') .gt. 0 .and. index(line,'NGY') .gt. 0 .and. &
+            index(line,'NGZ') .gt. 0 .and. .not.lngx ) then
+        ip = index(line,'NGX')
+        ip2 = index(line(ip:),'=')
+        if (ip2 .gt. 0) read(line(ip+ip2:),*,iostat=ios2) ngx
+        ip = index(line,'NGY')
+        ip2 = index(line(ip:),'=')
+        if (ip2 .gt. 0) read(line(ip+ip2:),*,iostat=ios2) ngy
+        ip = index(line,'NGZ')
+        ip2 = index(line(ip:),'=')
+        if (ip2 .gt. 0) read(line(ip+ip2:),*,iostat=ios2) ngz
+        if (ngx .gt. 0 .and. ngy .gt. 0 .and. ngz .gt. 0) then
+         lngx = .true.
+         allocate(rangex(ngx))
+         allocate(rangey(ngy))
+         allocate(rangez(ngz))
+         write(*,'(A,3I6)') " NGX,Y,Z =", ngx, ngy, ngz
+        endif
        endif 
 
-       if ( line(4:7) .eq. 'ISYM' ) then
-        read(line(12:18),'(I7)') isym 
-        if(isym.ne.0) then
+       if ( index(line,'ENCUT') .gt. 0 .and. index(line,'=') .gt. 0 ) then
+        ip = index(line,'ENCUT')
+        ip2 = index(line(ip:),'=')
+        read(line(ip+ip2:),*,iostat=ios2) enmax
+        if (ios2 .eq. 0) then
+         write(*,'(A,F7.1)') " ENCUT =", enmax
+         if((enmax-enmaxw).gt.0.01) then
+          write(*,'(A)') &
+           "Cutoff from WAVECAR do not match cutoff from OUTCAR"
+           oerror = 7
+         elseif(enmax.ne.enmaxw) then
+          write(*,'(A)') &
+           "Cutoff from WAVECAR do not match cutoff from OUTCAR"
+          write(*,'(A,F11.5)') &
+           " We will use the value from WAVECAR = ", enmaxw
+          enmax = enmaxw
+         endif
+        endif
+       endif 
+
+       if ( index(line,'ISPIN') .gt. 0 .and. index(line,'=') .gt. 0 ) then
+        ip = index(line,'ISPIN')
+        ip2 = index(line(ip:),'=')
+        read(line(ip+ip2:),*,iostat=ios2) nspin
+        if (ios2 .eq. 0) write(*,'(A,I2)') " NSPIN =", nspin
+       endif 
+
+       if ( index(line,'ISYM') .gt. 0 .and. index(line,'=') .gt. 0 ) then
+        ip = index(line,'ISYM')
+        ip2 = index(line(ip:),'=')
+        read(line(ip+ip2:),*,iostat=ios2) isym
+        if (ios2 .eq. 0 .and. isym .ne. 0) then
          write(*,'(A,I7)') &
            "ISYM must be equal to 0 and we found ISYM = ", isym
          write(*,'(A)') " Please run VASP again with ISYM = 0."
@@ -107,10 +142,17 @@
         endif
        endif 
 
-       if ( line(46:77) .eq. 'reciprocal lattice vectors' &
+       if ( index(line,'reciprocal lattice vectors') .gt. 0 &
                 .AND. .not.cell) then
         do i = 1,3
-         read(29,'(45x,3F13.9)') (cell_r(i,j),j=1,3)
+         read(29,'(A)',iostat=ios2) line2
+         if (ios2 .ne. 0) exit
+         read(line2,*,iostat=ios2) (tmpv(j),j=1,6)
+         if (ios2 .eq. 0) then
+          cell_r(i,1:3) = tmpv(4:6)
+         else
+          read(line2,*,iostat=ios2) (cell_r(i,j),j=1,3)
+         endif
         enddo
         cell = .true.
         write(*,'(A)') " Reciprocal unit cell: "
@@ -119,9 +161,14 @@
         enddo 
        endif
 
-       if ( line(2:23) .eq. 'k-points in reciprocal' ) then
+       if ( index(line,'k-points in reciprocal') .gt. 0 &
+                .and. allocated(kpt) ) then
         do ik = 1,nkpts
-         read(29,'(1x,3F12.8)') (kpt(ik,j),j=1,3)
+         read(29,'(A)',iostat=ios2) line2
+         if (ios2 .ne. 0) exit
+         read(line2,*,iostat=ios2) (tmpv(j),j=1,4)
+         if (ios2 .ne. 0) read(line2,*,iostat=ios2) (tmpv(j),j=1,3)
+         kpt(ik,1:3) = tmpv(1:3)
         enddo
         write(*,'(A)') " K-points in reciprocal lattice:"
         do ik = 1,nkpts
@@ -129,10 +176,12 @@
         enddo
        endif
 
-       if ( line(2:8) .eq. 'E-fermi' ) then
-        lfermi = .true.
-        read(line(11:19),'(F9.4)') efermi
-!        write(*,'(A,F9.4)') "E-fermi = ", efermi
+       if ( index(line,'E-fermi') .gt. 0 ) then
+        ip = index(line,':')
+        if (ip .gt. 0) then
+         read(line(ip+1:),*,iostat=ios2) efermi
+         if (ios2 .eq. 0) lfermi = .true.
+        endif
        endif 
 
       enddo
